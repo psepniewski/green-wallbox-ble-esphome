@@ -1,0 +1,4 @@
+secrets.yaml
+*.pklg
+sysdiagnose_*
+.esphome/
