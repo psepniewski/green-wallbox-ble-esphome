@@ -1,0 +1,342 @@
+# Green Wallbox – lokalny odczyt i sterowanie przez Bluetooth (ESP32 + ESPHome)
+# Nieoficjalny projekt społecznościowy. Używasz na własną odpowiedzialność.
+#
+# Przed kompilacją uzupełnij w esphome/secrets.yaml:
+#   wifi_ssid, wifi_password, wallbox_user_id
+# oraz poniżej adres MAC Bluetooth swojego Wallboxa (wallbox_mac).
+# Instrukcja: README.md i docs/protokol-ble.md
+
+substitutions:
+  name: green-wallbox-ble
+  friendly_name: Green Wallbox BLE
+  # Adres MAC Bluetooth Wallboxa (urządzenie widoczne jako „GW_…”)
+  wallbox_mac: "AA:BB:CC:DD:EE:FF"
+  # Numer konta (userId) z aplikacji Green Wallbox – patrz README
+  wallbox_user_id: !secret wallbox_user_id
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # Jeśli w zasięgu jest wzmacniacz Wi-Fi z tą samą nazwą sieci, przypnij ESP32
+  # do właściwego punktu dostępowego (BSSID) – patrz README, sekcja „Wi-Fi”.
+  # bssid: "11:22:33:44:55:66"
+  # Restart, gdy ESP32 straci Wi-Fi (zabezpieczenie przed „zawieszeniem”)
+  reboot_timeout: 3min
+  ap:
+    ssid: "Green-Wallbox-BLE"
+
+captive_portal:
+
+logger:
+  level: INFO
+
+api:
+  # Restart, gdy Home Assistant nie łączy się przez 5 min
+  reboot_timeout: 5min
+  actions:
+    # Start ładowania (komenda 20)
+    - action: start
+      then:
+        - ble_client.ble_write:
+            id: wallbox_ble
+            service_uuid: "B0EB49A6-1400-11ED-861D-0242AC120002"
+            characteristic_uuid: "1403"
+            value: !lambda |-
+              std::string p = id(wb_komenda)(20, "{}");
+              return std::vector<uint8_t>(p.begin(), p.end());
+    # Stop ładowania (komenda 21)
+    - action: stop
+      then:
+        - ble_client.ble_write:
+            id: wallbox_ble
+            service_uuid: "B0EB49A6-1400-11ED-861D-0242AC120002"
+            characteristic_uuid: "1403"
+            value: !lambda |-
+              std::string p = id(wb_komenda)(21, "{}");
+              return std::vector<uint8_t>(p.begin(), p.end());
+    # Ustawienie prądu ładowania w A (komenda 30)
+    - action: ustaw_prad
+      variables:
+        prad: int
+      then:
+        - ble_client.ble_write:
+            id: wallbox_ble
+            service_uuid: "B0EB49A6-1400-11ED-861D-0242AC120002"
+            characteristic_uuid: "1403"
+            value: !lambda |-
+              int a = prad < 6 ? 6 : (prad > 32 ? 32 : prad);
+              std::string p = id(wb_komenda)(30, "{\"power_set\":" + std::to_string(a) + "}");
+              return std::vector<uint8_t>(p.begin(), p.end());
+    # Blokada Wallboxa (komenda 23) – Wallbox odpowiada result 11, ale blokuje
+    - action: zablokuj
+      then:
+        - ble_client.ble_write:
+            id: wallbox_ble
+            service_uuid: "B0EB49A6-1400-11ED-861D-0242AC120002"
+            characteristic_uuid: "1403"
+            value: !lambda |-
+              std::string p = id(wb_komenda)(23, "{}");
+              return std::vector<uint8_t>(p.begin(), p.end());
+    # Odblokowanie Wallboxa (komenda 22)
+    - action: odblokuj
+      then:
+        - ble_client.ble_write:
+            id: wallbox_ble
+            service_uuid: "B0EB49A6-1400-11ED-861D-0242AC120002"
+            characteristic_uuid: "1403"
+            value: !lambda |-
+              std::string p = id(wb_komenda)(22, "{}");
+              return std::vector<uint8_t>(p.begin(), p.end());
+    # Surowy JSON do 1403 – do testów i nauki nowych komend
+    - action: wyslij_surowe
+      variables:
+        tekst: string
+      then:
+        - ble_client.ble_write:
+            id: wallbox_ble
+            service_uuid: "B0EB49A6-1400-11ED-861D-0242AC120002"
+            characteristic_uuid: "1403"
+            value: !lambda |-
+              return std::vector<uint8_t>(tekst.begin(), tekst.end());
+
+ota:
+  - platform: esphome
+
+esp32_ble:
+  max_connections: 3
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: true
+    interval: 1100ms
+    window: 320ms
+
+ble_client:
+  - mac_address: ${wallbox_mac}
+    id: wallbox_ble
+    auto_connect: true
+
+switch:
+  # Wallbox przyjmuje tylko JEDNO połączenie Bluetooth naraz.
+  # Wyłącz ten przełącznik, gdy chcesz połączyć się z Wallboxem telefonem przez Bluetooth.
+  - platform: ble_client
+    ble_client_id: wallbox_ble
+    name: "Polaczenie BLE"
+    restore_mode: RESTORE_DEFAULT_ON
+
+# Budowanie komendy JSON: {"command":N,"userId":…,"uuid":"<losowy uuid v4>","data":…}
+globals:
+  - id: wb_komenda
+    type: std::function<std::string(int, std::string)>
+    restore_value: false
+    initial_value: |-
+      [](int cmd, std::string data) -> std::string {
+        uint8_t r[16];
+        for (int i = 0; i < 16; i += 4) { uint32_t v = esp_random(); memcpy(r + i, &v, 4); }
+        r[6] = (r[6] & 0x0F) | 0x40; r[8] = (r[8] & 0x3F) | 0x80;
+        char u[37];
+        snprintf(u, sizeof(u), "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+          r[0],r[1],r[2],r[3],r[4],r[5],r[6],r[7],r[8],r[9],r[10],r[11],r[12],r[13],r[14],r[15]);
+        std::string p = "{\"command\":" + std::to_string(cmd) + ",\"userId\":${wallbox_user_id},\"uuid\":\"" + u + "\",\"data\":" + data + "}";
+        ESP_LOGI("wb", "Komenda %d wyslana", cmd);
+        return p;
+      }
+
+sensor:
+  # Pomiary – charakterystyka 1402 (JSON), odczyt co 10 s
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: wallbox_ble
+    id: wb_raw_1402
+    internal: true
+    service_uuid: "B0EB49A6-1400-11ED-861D-0242AC120002"
+    characteristic_uuid: "1402"
+    update_interval: 10s
+    lambda: |-
+      std::string s(x.begin(), x.end());
+      auto num = [&](const char *key, float &out) -> bool {
+        std::string k = std::string("\"") + key + "\":";
+        size_t p = s.find(k);
+        if (p == std::string::npos) return false;
+        p += k.size();
+        while (p < s.size() && s[p] == ' ') p++;
+        if (p >= s.size()) return false;
+        if (s.compare(p, 4, "true") == 0) { out = 1; return true; }
+        if (s.compare(p, 5, "false") == 0) { out = 0; return true; }
+        char *e = nullptr;
+        out = strtof(s.c_str() + p, &e);
+        return e != s.c_str() + p;
+      };
+      float v; float suma = 0; bool jest = false;
+      if (num("wa", v)) { id(wb_moc_l1).publish_state(v); suma += v; jest = true; }
+      if (num("wb", v)) { id(wb_moc_l2).publish_state(v); suma += v; jest = true; }
+      if (num("wc", v)) { id(wb_moc_l3).publish_state(v); suma += v; jest = true; }
+      if (num("ca", v)) id(wb_prad_l1).publish_state(v);
+      if (num("cb", v)) id(wb_prad_l2).publish_state(v);
+      if (num("cc", v)) id(wb_prad_l3).publish_state(v);
+      if (num("va", v)) id(wb_nap_l1).publish_state(v);
+      if (num("vb", v)) id(wb_nap_l2).publish_state(v);
+      if (num("vc", v)) id(wb_nap_l3).publish_state(v);
+      if (num("ene", v)) id(wb_energia_calk).publish_state(v);
+      if (num("ed", v)) id(wb_energia_sesji).publish_state(v);
+      if (num("ccs", v)) id(wb_limit_pradu).publish_state(v);
+      if (num("ts_s", v)) id(wb_temp).publish_state(v);
+      if (num("cpv", v)) id(wb_cpv).publish_state(v);
+      if (num("extended", v)) {
+        id(wb_status_ext).publish_state(v);
+        id(wb_zablokowany).publish_state(((uint32_t) v & 0x10000) != 0);
+      }
+      if (jest) id(wb_moc_suma).publish_state(suma);
+      return (float) x.size();
+
+  # Odpowiedzi na komendy – notify na 1404
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: wallbox_ble
+    id: wb_notify_1404
+    internal: true
+    service_uuid: "B0EB49A6-1400-11ED-861D-0242AC120002"
+    characteristic_uuid: "1404"
+    notify: true
+    update_interval: never
+    lambda: |-
+      std::string t(x.begin(), x.end());
+      id(wb_odp).publish_state(t.substr(0, 200));
+      return (float) x.size();
+
+  - platform: template
+    id: wb_moc_suma
+    name: "Moc ladowania"
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 0
+  - platform: template
+    id: wb_moc_l1
+    name: "Moc L1"
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 0
+  - platform: template
+    id: wb_moc_l2
+    name: "Moc L2"
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 0
+  - platform: template
+    id: wb_moc_l3
+    name: "Moc L3"
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 0
+  - platform: template
+    id: wb_prad_l1
+    name: "Prad L1"
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 2
+  - platform: template
+    id: wb_prad_l2
+    name: "Prad L2"
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 2
+  - platform: template
+    id: wb_prad_l3
+    name: "Prad L3"
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 2
+  - platform: template
+    id: wb_nap_l1
+    name: "Napiecie L1"
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 1
+  - platform: template
+    id: wb_nap_l2
+    name: "Napiecie L2"
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 1
+  - platform: template
+    id: wb_nap_l3
+    name: "Napiecie L3"
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 1
+  - platform: template
+    id: wb_energia_calk
+    name: "Energia calkowita"
+    unit_of_measurement: "kWh"
+    device_class: energy
+    state_class: total_increasing
+    accuracy_decimals: 1
+  - platform: template
+    id: wb_energia_sesji
+    name: "Energia sesji"
+    unit_of_measurement: "kWh"
+    device_class: energy
+    state_class: total
+    accuracy_decimals: 3
+  - platform: template
+    id: wb_limit_pradu
+    name: "Limit pradu"
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 0
+  - platform: template
+    id: wb_temp
+    name: "Temperatura"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+  - platform: template
+    id: wb_cpv
+    name: "Napiecie CP"
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 2
+    entity_category: diagnostic
+  - platform: template
+    id: wb_status_ext
+    name: "Status rozszerzony"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+
+binary_sensor:
+  - platform: template
+    id: wb_zablokowany
+    name: "Zablokowany"
+    icon: mdi:lock
+
+text_sensor:
+  - platform: template
+    id: wb_odp
+    name: "Odpowiedz"
+  - platform: wifi_info
+    bssid:
+      name: "WiFi BSSID"
+    ip_address:
+      name: "WiFi IP"
