@@ -1,61 +1,77 @@
-# Green Wallbox – lokalne sterowanie przez Bluetooth (ESP32 + ESPHome + Home Assistant)
+# Green Wallbox – local Bluetooth control (ESP32 + ESPHome + Home Assistant)
 
-Odczyt pomiarów i sterowanie ładowarką **Green Wallbox** bez chmury producenta. Używamy taniej płytki ESP32 z ESPHome, która łączy się z Wallboxem przez Bluetooth (BLE).
+Read measurements from and control a **Green Wallbox** EV charger without the vendor cloud. A cheap ESP32 board running ESPHome talks to the Wallbox over Bluetooth Low Energy (BLE) and exposes everything to Home Assistant.
 
-**Co działa:**
-- pomiary co 10 s: napięcia, prądy, moc faz, energia całkowita i sesji, ustawiony prąd, temperatura, stan blokady;
-- **start i stop ładowania**, **ustawienie prądu** (6–32 A), **blokada i odblokowanie** Wallboxa;
-- potwierdzenie każdej komendy przez Wallbox (czujnik „Odpowiedz”);
-- skrypt Home Assistant: najpierw Bluetooth, a gdy ten nie działa – chmura.
+**What works:**
+- measurements every 10 s: phase voltages, currents and power, total and session energy, current limit, temperature, lock state;
+- **start and stop charging**, **set the charging current** (6–32 A), **lock and unlock** the Wallbox;
+- every command is acknowledged by the Wallbox (sensor "Odpowiedz" = *reply*);
+- a Home Assistant script that tries Bluetooth first and falls back to the cloud if BLE is unavailable.
 
-> ⚠️ **Nieoficjalny projekt społecznościowy.** Nie jest związany z producentem Green Wallbox. Protokół ustaliliśmy obserwacją jednego urządzenia, a producent może go zmienić w każdej aktualizacji. Używasz na własną odpowiedzialność. Ładowarka to urządzenie dużej mocy: nie otwieraj jej obudowy i nie wysyłaj komend, których działania nie znasz.
+> ⚠️ **Unofficial community project.** Not affiliated with or endorsed by the manufacturer of Green Wallbox. The protocol was worked out by observing one device, and the manufacturer may change it with any firmware update. Use at your own risk. An EV charger is a high-power device: do not open its enclosure and do not send commands you do not understand.
 
-Sprawdzone na: Green Wallbox 2 Pro Max 22 kW, firmware 1.83.0 / 1.90.0 (XII 2026), ESPHome 2026.11, Home Assistant 2026.12.
+Tested on: Green Wallbox 2 Pro Max 22 kW, firmware 1.83.0 / 1.90.0 (Dec 2026), ESPHome 2026.11, Home Assistant 2026.12.
 
-## Jak to działa
+## How it works
 
 ```
-Home Assistant ⇄ (Wi-Fi, API ESPHome) ⇄ ESP32 ⇄ (Bluetooth LE) ⇄ Green Wallbox
+Home Assistant ⇄ (Wi-Fi, ESPHome API) ⇄ ESP32 ⇄ (Bluetooth LE) ⇄ Green Wallbox
 ```
 
-Wallbox przyjmuje komendy w JSON-ie na charakterystyce `1403` i odpowiada na `1404`. Szczegóły protokołu: [docs/protokol-ble.md](docs/protokol-ble.md).
+The Wallbox accepts JSON commands written to characteristic `1403` and replies with notifications on `1404`:
 
-## Czego potrzebujesz
+```json
+{"command": 30, "userId": 1234567, "uuid": "<random UUID v4>", "data": {"power_set": 16}}
+```
 
-- płytka **ESP32** (np. ESP32-WROOM DevKit, ok. 30–40 zł) z zasilaczem USB, w zasięgu Bluetooth Wallboxa (kilka metrów);
-- Home Assistant z dodatkiem (aplikacją) **ESPHome Device Builder**;
-- **dobry zasięg Wi-Fi** w miejscu montażu ESP32 (patrz „Wi-Fi” niżej);
-- adres MAC Bluetooth Wallboxa i Twój **userId** (patrz niżej).
+| Command | Meaning | `data` |
+|---|---|---|
+| 20 | start charging | `{}` |
+| 21 | stop charging | `{}` |
+| 22 | unlock | `{}` |
+| 23 | lock | `{}` |
+| 30 | set current | `{"power_set": 6–32}` |
 
-## Instalacja krok po kroku
+Reply codes: `0` OK, `3` rejected (e.g. start with no car plugged in), `11` timeout. Full protocol notes (in Polish): [docs/protokol-ble.md](docs/protokol-ble.md).
 
-1. **Znajdź adres MAC Wallboxa.** W aplikacji **nRF Connect** (iOS/Android) wyszukaj urządzenie `GW_…` i zanotuj jego adres. Możesz też dodać ESP32 jako Bluetooth proxy i odczytać adres w Home Assistant (Ustawienia → Bluetooth).
-2. **Znajdź swój userId** (numer konta w aplikacji Green Wallbox). Sposoby:
-   - w nRF Connect połącz się z Wallboxem i odczytaj charakterystykę `1409` (karty NFC). U nas pole `uid` karty było równe userId. **Rozłącz się potem**, bo Wallbox przyjmuje tylko jedno połączenie;
-   - albo podejrzyj dowolną komendę aplikacji: [docs/podsluch-iphone.md](docs/podsluch-iphone.md).
-3. **Dodaj sekrety** w ESPHome → Secrets:
+## What you need
+
+- an **ESP32** board (e.g. ESP32-WROOM DevKit, about €8) with a USB power supply, within Bluetooth range of the Wallbox (a few metres);
+- Home Assistant with the **ESPHome Device Builder** add-on;
+- **good Wi-Fi coverage** where the ESP32 is mounted (see "Wi-Fi" below);
+- the Wallbox Bluetooth MAC address and your **userId** (see below).
+
+## Step-by-step setup
+
+1. **Find the Wallbox MAC address.** In **nRF Connect** (iOS/Android) scan for a device named `GW_…` and note its address. Alternatively, add the ESP32 as a Bluetooth proxy and read the address in Home Assistant (Settings → Bluetooth).
+2. **Find your userId** (your account number in the Green Wallbox app). Options:
+   - in nRF Connect, connect to the Wallbox and read characteristic `1409` (NFC cards). In our case the card's `uid` field equalled the userId. **Disconnect afterwards** – the Wallbox accepts only one connection at a time;
+   - or capture any command sent by the app: [docs/podsluch-iphone.md](docs/podsluch-iphone.md) (Polish).
+3. **Add secrets** in ESPHome → Secrets:
    ```yaml
-   wifi_ssid: "TwojaSiec"
-   wifi_password: "TwojeHaslo"
+   wifi_ssid: "YourNetwork"
+   wifi_password: "YourPassword"
    wallbox_user_id: "1234567"
    ```
-4. **Utwórz urządzenie** w ESPHome z pliku [esphome/green-wallbox-ble.yaml](esphome/green-wallbox-ble.yaml). Ustaw w nim `wallbox_mac`. Pierwsze wgranie zrób przez USB, kolejne przez Wi-Fi (OTA).
-5. **Dodaj urządzenie w Home Assistant.** Zostanie wykryte automatycznie (ESPHome).
-6. **Sprawdź:** czujniki „Napiecie L1/L2/L3” i „Energia calkowita” powinny mieć wartości zgodne z aplikacją. W Narzędziach → Akcje wywołaj `esphome.green_wallbox_ble_ustaw_prad` z `prad: 10`. Czujnik „Odpowiedz” powinien pokazać `"result":0`, a „Limit pradu” zmienić się na 10 A.
-7. *(Opcjonalnie)* dodaj skrypt [homeassistant/script_wallbox_komenda.yaml](homeassistant/script_wallbox_komenda.yaml) i używaj go w automatyzacjach zamiast bezpośrednich akcji.
+4. **Create the device** in ESPHome from [esphome/green-wallbox-ble.yaml](esphome/green-wallbox-ble.yaml) and set `wallbox_mac`. Flash it over USB the first time, then over Wi-Fi (OTA).
+5. **Add the device to Home Assistant.** It is discovered automatically via ESPHome.
+6. **Check it:** the sensors "Napiecie L1/L2/L3" (*voltage*) and "Energia calkowita" (*total energy*) should match the app. In Developer tools → Actions run `esphome.green_wallbox_ble_ustaw_prad` with `prad: 10`. The "Odpowiedz" sensor should show `"result":0` and "Limit pradu" (*current limit*) should change to 10 A.
+7. *(Optional)* add the script [homeassistant/script_wallbox_komenda.yaml](homeassistant/script_wallbox_komenda.yaml) and use it in automations instead of calling the actions directly.
 
-## Akcje w Home Assistant
+Entity and action names are in Polish; feel free to rename them in the YAML.
 
-| Akcja | Działanie |
+## Home Assistant actions
+
+| Action | Effect |
 |---|---|
-| `esphome.green_wallbox_ble_start` | start ładowania |
-| `esphome.green_wallbox_ble_stop` | stop ładowania |
-| `esphome.green_wallbox_ble_ustaw_prad` (`prad`) | prąd ładowania 6–32 A |
-| `esphome.green_wallbox_ble_zablokuj` | blokada Wallboxa |
-| `esphome.green_wallbox_ble_odblokuj` | odblokowanie |
-| `esphome.green_wallbox_ble_wyslij_surowe` (`tekst`) | surowy JSON do testów |
+| `esphome.green_wallbox_ble_start` | start charging |
+| `esphome.green_wallbox_ble_stop` | stop charging |
+| `esphome.green_wallbox_ble_ustaw_prad` (`prad`) | set charging current, 6–32 A |
+| `esphome.green_wallbox_ble_zablokuj` | lock the Wallbox |
+| `esphome.green_wallbox_ble_odblokuj` | unlock the Wallbox |
+| `esphome.green_wallbox_ble_wyslij_surowe` (`tekst`) | send raw JSON (for testing) |
 
-Przykład automatyzacji – ładowanie w tańszej taryfie:
+Example automation – charge on the cheaper night tariff:
 
 ```yaml
 triggers:
@@ -63,41 +79,41 @@ triggers:
     at: "22:01:00"
 actions:
   - action: script.wallbox_komenda
-    data: {komenda: odblokuj}
+    data: {komenda: odblokuj}      # unlock
   - action: script.wallbox_komenda
-    data: {komenda: prad, prad: 16}
+    data: {komenda: prad, prad: 16} # 16 A
   - action: script.wallbox_komenda
     data: {komenda: start}
 ```
 
-## Ważne uwagi z praktyki
+## Lessons learned
 
-- **Jedno połączenie Bluetooth naraz.** Gdy ESP32 jest połączony, aplikacja na telefonie działa przez internet. Do aktualizacji firmware Wallboxa (możliwa tylko przez Bluetooth) wyłącz najpierw przełącznik „Polaczenie BLE”.
-- **Blokada (komenda 23)** zawsze odpowiada kodem 11 („timeout”), ale działa. Potwierdzenie daje czujnik „Zablokowany”.
-- **Start bez podłączonego auta** jest odrzucany (kod 3). To normalne.
-- **Wi-Fi.** Jeśli płytka „zawiesza się” albo co chwilę znika z Home Assistant, sprawdź, czy nie łączy się przez **wzmacniacz Wi-Fi** z tą samą nazwą sieci. U nas przez taki wzmacniacz (TP-Link TL-WA850RE) API ESPHome było zrywane („Connection reset by peer”). Pomogło przypięcie ESP32 do głównego punktu dostępowego (`bssid:` w sekcji `wifi`). BSSID odczytasz z czujnika „WiFi BSSID” albo z panelu wzmacniacza („sieć główna”). `reboot_timeout` restartuje płytkę, gdy straci łączność.
-- **Logowanie.** Nie loguj całych ramek z `1402` co sekundę na poziomie INFO/DEBUG, bo to mocno obciąża ESP32.
+- **One Bluetooth connection at a time.** While the ESP32 is connected, the phone app works over the internet. Before a Wallbox firmware update (possible only over Bluetooth), turn off the "Polaczenie BLE" (*BLE connection*) switch.
+- **Lock (command 23)** always replies with code 11 ("timeout"), but it does lock. Use the "Zablokowany" (*locked*) sensor to confirm.
+- **Start without a car plugged in** is rejected with code 3. This is expected.
+- **Wi-Fi.** If the board "freezes" or keeps dropping out of Home Assistant, check whether it connects through a **Wi-Fi range extender** with the same network name. Through such an extender (TP-Link TL-WA850RE) our ESPHome API connection kept resetting ("Connection reset by peer"). Pinning the ESP32 to the main access point (`bssid:` in the `wifi` section) fixed it. You can read the BSSID from the "WiFi BSSID" sensor or from the extender's admin page ("host network"). `reboot_timeout` restarts the board if it loses connectivity.
+- **Logging.** Do not log full `1402` frames every second at INFO/DEBUG level – it puts a heavy load on the ESP32.
 
-## Struktura repozytorium
+## Repository layout
 
 ```
-esphome/green-wallbox-ble.yaml          konfiguracja ESP32
-homeassistant/script_wallbox_komenda.yaml  skrypt HA: Bluetooth, awaryjnie chmura
-docs/protokol-ble.md                    opis protokołu (charakterystyki, komendy, pola)
-docs/podsluch-iphone.md                 jak podejrzeć kolejne komendy aplikacji
-tools/pklg_att.py                       parser logu Bluetooth z iPhone'a
+esphome/green-wallbox-ble.yaml             ESP32 configuration
+homeassistant/script_wallbox_komenda.yaml  HA script: Bluetooth first, cloud as fallback
+docs/protokol-ble.md                       protocol notes: characteristics, commands, fields (PL)
+docs/podsluch-iphone.md                    how to capture more app commands from an iPhone (PL)
+tools/pklg_att.py                          parser for iPhone Bluetooth logs (.pklg)
 ```
 
-## Chcesz pomóc?
+## Contributing
 
-Zgłoś w Issues: inny model lub wersję firmware (działa / nie działa), znaczenie pól `ds`, `cr`, `ct`, `status.extended` albo format kolejnych komend (Plug&Play, harmonogramy, LED). **Przed wklejeniem logów zamaskuj swój userId, adresy MAC i numery kart NFC.**
+Please open an Issue with: other models or firmware versions (works / doesn't work), the meaning of the `ds`, `cr`, `ct` and `status.extended` fields, or the format of further commands (Plug&Play, schedules, LED). **Mask your userId, MAC addresses and NFC card numbers before posting logs.**
 
-## Licencja
+## License
 
-MIT – patrz [LICENSE](LICENSE). Nazwy handlowe należą do ich właścicieli.
+MIT – see [LICENSE](LICENSE). Trademarks belong to their respective owners.
 
 ---
 
-### English summary
+### Streszczenie po polsku
 
-Unofficial ESPHome configuration for **local Bluetooth (BLE) control of Green Wallbox EV chargers** via an ESP32, with Home Assistant. You can read measurements, start/stop charging, set the current (6–32 A) and lock/unlock the charger without the vendor cloud. Commands are JSON written to characteristic `1403` (`{"command":N,"userId":…,"uuid":"<uuid4>","data":{…}}`), and replies arrive as notifications on `1404`. Known commands: 20 start, 21 stop, 22 unlock, 23 lock, 30 set current (`{"power_set":A}`). See `docs/protokol-ble.md` (Polish). Use at your own risk; not affiliated with the manufacturer.
+Nieoficjalna konfiguracja ESPHome do **lokalnego sterowania ładowarką Green Wallbox przez Bluetooth (BLE)** z Home Assistanta, przy użyciu płytki ESP32. Pozwala odczytywać pomiary (napięcia, prądy, moc, energię, temperaturę, stan blokady), uruchamiać i zatrzymywać ładowanie, ustawiać prąd (6–32 A) oraz blokować i odblokowywać Wallbox bez chmury producenta. Komendy to JSON zapisywany do charakterystyki `1403` (`{"command":N,"userId":…,"uuid":"<uuid4>","data":{…}}`), a odpowiedzi przychodzą jako powiadomienia na `1404`. Znane komendy: 20 start, 21 stop, 22 odblokowanie, 23 blokada, 30 ustawienie prądu (`{"power_set":A}`). Instalacja: wgraj `esphome/green-wallbox-ble.yaml` na ESP32, ustaw adres MAC Wallboxa i swój userId w sekretach, a urządzenie pojawi się w Home Assistant. Szczegóły protokołu i instrukcja podsłuchu aplikacji są w katalogu `docs/` (po polsku). Używasz na własną odpowiedzialność; projekt nie jest związany z producentem.
