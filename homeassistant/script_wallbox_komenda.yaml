@@ -1,0 +1,110 @@
+# Skrypt Home Assistant: komenda do Wallboxa najpierw przez Bluetooth (ESP32),
+# a gdy Bluetooth nie działa – awaryjnie przez chmurę.
+#
+# Wklej w: Ustawienia → Automatyzacje i sceny → Skrypty → Nowy skrypt → ⋮ → Edytuj w YAML.
+# Nazwy encji zakładają urządzenie ESPHome „green-wallbox-ble” z pliku esphome/green-wallbox-ble.yaml.
+# Krok awaryjny (chmura) jest opcjonalny – podmień `shell_command.wallbox_chmura_*`
+# na to, czego używasz do sterowania przez chmurę, albo usuń te kroki.
+#
+# Wywołanie:
+#   action: script.wallbox_komenda
+#   data: {komenda: prad, prad: 10}
+#   response_variable: wynik     # {ble: ok|odrzucone|brak, kanal: ble|chmura|brak, odpowiedz: "..."}
+
+alias: Wallbox - komenda (najpierw Bluetooth, awaryjnie chmura)
+mode: queued
+max: 10
+fields:
+  komenda:
+    description: start, stop, prad, zablokuj albo odblokuj
+    required: true
+    selector:
+      select:
+        options: [start, stop, prad, zablokuj, odblokuj]
+  prad:
+    description: Prąd w A (dla komendy prad)
+    selector:
+      number: {min: 6, max: 32, step: 1, unit_of_measurement: A}
+sequence:
+  - variables:
+      t0: "{{ now().timestamp() }}"
+      ble_dostepne: >-
+        {% set s = states.sensor.green_wallbox_ble_napiecie_l1 %}
+        {{ is_state('switch.green_wallbox_ble_polaczenie_ble', 'on')
+           and s is not none and s.state not in ['unknown', 'unavailable']
+           and (now().timestamp() - as_timestamp(s.last_reported, 0)) < 60 }}
+      ble_wynik: brak
+      kanal: brak
+  - if:
+      - condition: template
+        value_template: "{{ ble_dostepne }}"
+    then:
+      - choose:
+          - conditions: "{{ komenda == 'start' }}"
+            sequence:
+              - action: esphome.green_wallbox_ble_start
+                continue_on_error: true
+          - conditions: "{{ komenda == 'stop' }}"
+            sequence:
+              - action: esphome.green_wallbox_ble_stop
+                continue_on_error: true
+          - conditions: "{{ komenda == 'prad' }}"
+            sequence:
+              - action: esphome.green_wallbox_ble_ustaw_prad
+                data:
+                  prad: "{{ prad | int(16) }}"
+                continue_on_error: true
+          - conditions: "{{ komenda == 'zablokuj' }}"
+            sequence:
+              - action: esphome.green_wallbox_ble_zablokuj
+                continue_on_error: true
+          - conditions: "{{ komenda == 'odblokuj' }}"
+            sequence:
+              - action: esphome.green_wallbox_ble_odblokuj
+                continue_on_error: true
+      # Czekamy na odpowiedź Wallboxa (notify 1404) – max 10 s
+      - wait_template: >-
+          {% set o = states.sensor.green_wallbox_ble_odpowiedz %}
+          {{ o is not none and as_timestamp(o.last_changed, 0) > t0 | float(0) }}
+        timeout: "00:00:10"
+        continue_on_timeout: true
+      - variables:
+          ble_wynik: >-
+            {% set s = states('sensor.green_wallbox_ble_odpowiedz') %}
+            {% if not wait.completed %}brak
+            {% elif '"result":0' in s or (komenda == 'zablokuj' and '"result":11' in s) %}ok
+            {% else %}odrzucone{% endif %}
+  # Awaryjnie chmura – tylko gdy Bluetooth nie odpowiedział (opcjonalne)
+  - choose:
+      - conditions: "{{ ble_wynik == 'brak' and komenda == 'prad' }}"
+        sequence:
+          - action: shell_command.wallbox_chmura_prad
+            data:
+              current: "{{ prad | int(16) }}"
+            continue_on_error: true
+          - variables: {kanal: chmura}
+      - conditions: "{{ ble_wynik == 'brak' and komenda == 'zablokuj' }}"
+        sequence:
+          - action: shell_command.wallbox_chmura_zablokuj
+            continue_on_error: true
+          - variables: {kanal: chmura}
+      - conditions: "{{ ble_wynik == 'brak' and komenda == 'odblokuj' }}"
+        sequence:
+          - action: shell_command.wallbox_chmura_odblokuj
+            continue_on_error: true
+          - variables: {kanal: chmura}
+    default:
+      - variables:
+          kanal: "{{ 'ble' if ble_wynik != 'brak' else 'brak' }}"
+  - variables:
+      odp: "{{ states('sensor.green_wallbox_ble_odpowiedz')[:120] if ble_wynik != 'brak' else '' }}"
+  - action: logbook.log
+    data:
+      name: Green Wallbox
+      message: >-
+        [KOMENDA] {{ komenda }}{{ (' ' ~ (prad | int(16)) ~ ' A') if komenda == 'prad' else '' }}:
+        Bluetooth={{ ble_wynik }}, kanał={{ kanal }}
+  - variables:
+      wynik: "{{ {'ble': ble_wynik, 'kanal': kanal, 'odpowiedz': odp} }}"
+  - stop: koniec
+    response_variable: wynik
