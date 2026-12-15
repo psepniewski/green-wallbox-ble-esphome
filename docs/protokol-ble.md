@@ -1,78 +1,78 @@
-# Protokół Bluetooth (BLE) Green Wallbox – co wiemy
+# Green Wallbox Bluetooth (BLE) protocol – what we know
 
-Opis powstał z obserwacji jednego urządzenia (Green Wallbox 2 Pro Max 22 kW, firmware 1.83.0 / 1.90.0, grudzień 2026) i z zapisu ruchu Bluetooth oficjalnej aplikacji na iPhonie. **Nie jest to dokumentacja producenta.** Inne modele lub wersje firmware mogą się różnić.
+These notes come from observing a single device (Green Wallbox 2 Pro Max 22 kW, firmware 1.83.0 / 1.90.0, December 2026) and from Bluetooth captures of the official iPhone app. **This is not manufacturer documentation.** Other models or firmware versions may differ.
 
-## Połączenie
+## Connection
 
-- Wallbox rozgłasza się jako `GW_<numer>`.
-- **Przyjmuje tylko jedno połączenie Bluetooth naraz.** Gdy połączony jest ESP32, telefon nie połączy się przez Bluetooth (aplikacja przejdzie wtedy na internet), i odwrotnie.
-- Nie ma parowania ani szyfrowania BLE. Nie jest potrzebny PIN ani klucz gościa.
+- The Wallbox advertises as `GW_<number>`.
+- **It accepts only one Bluetooth connection at a time.** While the ESP32 is connected, a phone cannot connect over Bluetooth (the app then falls back to the internet), and vice versa.
+- There is no BLE pairing or encryption. No PIN or guest key is needed.
 
-## Usługi i charakterystyki
+## Services and characteristics
 
-Usługa główna: `B0EB49A6-1400-11ED-861D-0242AC120002`. Charakterystyki mają krótkie, 16-bitowe identyfikatory:
+Main service: `B0EB49A6-1400-11ED-861D-0242AC120002`. Characteristics use short 16-bit identifiers:
 
-| UUID | Właściwości | Zawartość |
+| UUID | Properties | Content |
 |---|---|---|
-| `1401` | read | Konfiguracja (JSON), m.in. `dc.asp` – zapisany prąd, `dc.apap` – Plug&Play, strefa czasowa, wersje firmware |
-| `1402` | read, notify | Pomiary i status (JSON), notify mniej więcej co sekundę |
-| `1403` | write | **Komendy** (JSON, zapis z odpowiedzią) |
-| `1404` | read, notify | **Odpowiedzi na komendy** (JSON) |
-| `1405` | read, notify | Lista sieci Wi-Fi (`{"wifiList":[…]}`) |
-| `1406`–`1408` | read | Harmonogramy |
-| `1409` | read | Karty NFC (`{"nfcCards":[…]}`) |
-| `140A` | read, notify | Klucze gości (`{"keys":[…]}`) |
+| `1401` | read | Configuration (JSON), e.g. `dc.asp` – stored current, `dc.apap` – Plug&Play, time zone, firmware versions |
+| `1402` | read, notify | Measurements and status (JSON), notified roughly every second |
+| `1403` | write | **Commands** (JSON, write with response) |
+| `1404` | read, notify | **Command replies** (JSON) |
+| `1405` | read, notify | Wi-Fi network list (`{"wifiList":[…]}`) |
+| `1406`–`1408` | read | Schedules |
+| `1409` | read | NFC cards (`{"nfcCards":[…]}`) |
+| `140A` | read, notify | Guest keys (`{"keys":[…]}`) |
 
-Druga usługa `B0EB49A6-1500-…` (`1501` write, `1502` read/notify) służy prawdopodobnie do aktualizacji firmware. **Nie używaj jej.**
+A second service, `B0EB49A6-1500-…` (`1501` write, `1502` read/notify), is probably used for firmware updates. **Do not use it.**
 
-## Format komendy (zapis do 1403)
+## Command format (write to 1403)
 
 ```json
 {"command":20,"userId":1234567,"uuid":"d32cb74a-5b51-452a-8ec6-1bc31a05fe1c","data":{}}
 ```
 
-- `command` – numer komendy (tabela niżej),
-- `userId` – numer konta z aplikacji Green Wallbox (liczba). Jak go znaleźć: README,
-- `uuid` – **losowy UUID w wersji 4**, nowy przy każdej komendzie. Wallbox odsyła go w odpowiedzi,
-- `data` – parametry komendy (obiekt JSON, często pusty `{}`).
+- `command` – command number (see table below),
+- `userId` – your account number from the Green Wallbox app (a number). How to find it: see the README,
+- `uuid` – a **random version 4 UUID**, new for every command. The Wallbox echoes it in the reply,
+- `data` – command parameters (JSON object, often empty `{}`).
 
-Komenda z identyfikatorem, który nie jest prawdziwym UUID, albo bez poprawnego `userId`, nie zostaje wykonana. Wallbox może wtedy zerwać połączenie.
+A command whose identifier is not a real UUID, or without a valid `userId`, is not executed. The Wallbox may drop the connection in that case.
 
-## Odpowiedź (notify z 1404)
+## Reply (notify on 1404)
 
 ```json
 {"uuid":"d32cb74a-5b51-452a-8ec6-1bc31a05fe1c","userId":1234567,"result":0}
 ```
 
-| `result` | Znaczenie (wg nazw w aplikacji) | Kiedy widzieliśmy |
+| `result` | Meaning (names from the app) | When we saw it |
 |---|---|---|
-| 0 | OK | start, stop, prąd, odblokuj |
-| 3 | BAD_DATA | start bez podłączonego auta; stop, gdy nic się nie ładuje |
-| 11 | TIMEOUT | **zablokuj** – mimo to blokada się włącza (sprawdź status) |
-| 4, 8, 12, 13, 20, 30, 255 | BAD_PASSWORD, UNAUTHORIZED, NO_DEV, BUSY, PARSE_ERROR, BUILD_ERROR, GENERIC_FAIL | nie wystąpiły |
+| 0 | OK | start, stop, set current, unlock |
+| 3 | BAD_DATA | start with no car plugged in; stop when nothing is charging |
+| 11 | TIMEOUT | **lock** – the lock still engages (check the status) |
+| 4, 8, 12, 13, 20, 30, 255 | BAD_PASSWORD, UNAUTHORIZED, NO_DEV, BUSY, PARSE_ERROR, BUILD_ERROR, GENERIC_FAIL | not observed |
 
-## Komendy
+## Commands
 
-**Sprawdzone w praktyce:**
+**Verified in practice:**
 
-| `command` | Działanie | `data` |
+| `command` | Action | `data` |
 |---|---|---|
-| 20 | Start ładowania | `{}` |
-| 21 | Stop ładowania | `{}` |
-| 22 | Odblokuj Wallbox | `{}` |
-| 23 | Zablokuj Wallbox | `{}` |
-| 30 | Ustaw prąd ładowania | `{"power_set":16}` (A) |
+| 20 | Start charging | `{}` |
+| 21 | Stop charging | `{}` |
+| 22 | Unlock the Wallbox | `{}` |
+| 23 | Lock the Wallbox | `{}` |
+| 30 | Set charging current | `{"power_set":16}` (A) |
 
-**Nazwy innych komend z aplikacji (niesprawdzone, formatu `data` nie znamy):**
+**Other command names found in the app (not tested, `data` format unknown):**
 CfgWrite 0, ChangePin 11, CfgRead 15, PlugAndPlayOn 24, PlugAndPlayOff 25, WifiSet 32, ChangeName 40, SetServerConfig 41, ConfigSet 50, LedsSet 51, Authorise 55, SchedulerOn 60, SchedulerOff 61, SchedulerAdd 62, SchedulerEdit 63, SchedulerDel 64, NfcCardAdd 70, NfcCardDel 72, GuestAccessAdd 80, GuestAccessDel 82, refreshWifiList 90, ResetDevice 94.
 
-Nie wysyłaj komend, których działania nie znasz. Szczególnie dotyczy to ResetDevice, ustawień serwera, Wi-Fi i komend aktualizacji.
+Do not send commands you do not understand – especially ResetDevice, server settings, Wi-Fi and update commands.
 
-Aby poznać format kolejnej komendy, podejrzyj aplikację. Instrukcja: [podsluch-iphone.md](podsluch-iphone.md).
+To learn the format of another command, capture the app's traffic. Instructions: [podsluch-iphone.md](podsluch-iphone.md).
 
-## Pomiary (1402)
+## Measurements (1402)
 
-Przykład (skrócony):
+Example (shortened):
 
 ```json
 {"timestamp":1797232455,"status":{"short":0,"extended":61800448},
@@ -81,18 +81,18 @@ Przykład (skrócony):
          "ts_s":14.5,"ts_e":11.47,"tb":10.15}}
 ```
 
-| Pole | Znaczenie (ustalone) |
+| Field | Meaning (confirmed) |
 |---|---|
-| `ene` | energia całkowita, kWh (zgodna z licznikiem w aplikacji) |
-| `ed` | energia bieżącej sesji, kWh |
-| `ccs` | ustawiony prąd ładowania, A |
-| `va`/`vb`/`vc` | napięcie faz L1–L3, V |
-| `ca`/`cb`/`cc` | prąd faz, A |
-| `wa`/`wb`/`wc` | moc faz (zakładamy W; do potwierdzenia przy ładowaniu) |
-| `ts_s` | temperatura (zgodna z aplikacją), °C |
-| `ts_e`, `tb` | inne temperatury (czujnik zewnętrzny?, płytka) |
-| `cpv` | napięcie linii CP (pilot). Ok. 2,8 V bez auta |
-| `status.extended` | maska bitowa stanu. **Bit `0x10000` = Wallbox zablokowany** (np. 61800448 zablokowany, 61734912 odblokowany) |
-| `ds`, `cr`, `ct`, `wt`, `scp`, `icip`, `status.short` | stany wewnętrzne – znaczenie nieustalone |
+| `ene` | total energy, kWh (matches the counter in the app) |
+| `ed` | current session energy, kWh |
+| `ccs` | configured charging current, A |
+| `va`/`vb`/`vc` | phase voltage L1–L3, V |
+| `ca`/`cb`/`cc` | phase current, A |
+| `wa`/`wb`/`wc` | phase power (assumed W; to be confirmed while charging) |
+| `ts_s` | temperature (matches the app), °C |
+| `ts_e`, `tb` | other temperatures (external sensor?, board) |
+| `cpv` | CP (control pilot) line voltage, about 2.8 V with no car |
+| `status.extended` | status bit mask. **Bit `0x10000` = Wallbox locked** (e.g. 61800448 locked, 61734912 unlocked) |
+| `ds`, `cr`, `ct`, `wt`, `scp`, `icip`, `status.short` | internal states – meaning unknown |
 
-**Znany problem:** przy odczycie co 10 s niektóre pola (`ccs`, `ds`, `status.extended`) potrafią na moment pokazać inną wartość, np. 13 zamiast 16 A, po czym wracają. Przyczyna jest jeszcze nieustalona. Sterowania to nie dotyczy, ale nie opieraj automatyzacji na pojedynczym odczycie.
+**Known issue:** when polled every 10 s, some fields (`ccs`, `ds`, `status.extended`) can briefly show a different value, e.g. 13 instead of 16 A, and then return. The cause is not yet known. Control is not affected, but do not base automations on a single reading.
