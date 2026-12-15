@@ -32,7 +32,7 @@ The Wallbox accepts JSON commands written to characteristic `1403` and replies w
 | 23 | lock | `{}` |
 | 30 | set current | `{"power_set": 6–32}` |
 
-Reply codes: `0` OK, `3` rejected (e.g. start with no car plugged in), `11` timeout. Full protocol notes (in Polish): [docs/protokol-ble.md](docs/protokol-ble.md).
+Reply codes: `0` OK, `3` rejected (e.g. start with no car plugged in), `11` timeout. Full protocol notes: [docs/protokol-ble.md](docs/protokol-ble.md).
 
 ## What you need
 
@@ -46,7 +46,7 @@ Reply codes: `0` OK, `3` rejected (e.g. start with no car plugged in), `11` time
 1. **Find the Wallbox MAC address.** In **nRF Connect** (iOS/Android) scan for a device named `GW_…` and note its address. Alternatively, add the ESP32 as a Bluetooth proxy and read the address in Home Assistant (Settings → Bluetooth).
 2. **Find your userId** (your account number in the Green Wallbox app). Options:
    - in nRF Connect, connect to the Wallbox and read characteristic `1409` (NFC cards). In our case the card's `uid` field equalled the userId. **Disconnect afterwards** – the Wallbox accepts only one connection at a time;
-   - or capture any command sent by the app: [docs/podsluch-iphone.md](docs/podsluch-iphone.md) (Polish).
+   - or capture any command sent by the app: [docs/podsluch-iphone.md](docs/podsluch-iphone.md).
 3. **Add secrets** in ESPHome → Secrets:
    ```yaml
    wifi_ssid: "YourNetwork"
@@ -99,8 +99,8 @@ actions:
 ```
 esphome/green-wallbox-ble.yaml             ESP32 configuration
 homeassistant/script_wallbox_komenda.yaml  HA script: Bluetooth first, cloud as fallback
-docs/protokol-ble.md                       protocol notes: characteristics, commands, fields (PL)
-docs/podsluch-iphone.md                    how to capture more app commands from an iPhone (PL)
+docs/protokol-ble.md                       protocol notes: characteristics, commands, fields
+docs/podsluch-iphone.md                    how to capture more app commands from an iPhone
 tools/pklg_att.py                          parser for iPhone Bluetooth logs (.pklg)
 ```
 
@@ -116,4 +116,4 @@ MIT – see [LICENSE](LICENSE). Trademarks belong to their respective owners.
 
 ### Streszczenie po polsku
 
-Nieoficjalna konfiguracja ESPHome do **lokalnego sterowania ładowarką Green Wallbox przez Bluetooth (BLE)** z Home Assistanta, przy użyciu płytki ESP32. Pozwala odczytywać pomiary (napięcia, prądy, moc, energię, temperaturę, stan blokady), uruchamiać i zatrzymywać ładowanie, ustawiać prąd (6–32 A) oraz blokować i odblokowywać Wallbox bez chmury producenta. Komendy to JSON zapisywany do charakterystyki `1403` (`{"command":N,"userId":…,"uuid":"<uuid4>","data":{…}}`), a odpowiedzi przychodzą jako powiadomienia na `1404`. Znane komendy: 20 start, 21 stop, 22 odblokowanie, 23 blokada, 30 ustawienie prądu (`{"power_set":A}`). Instalacja: wgraj `esphome/green-wallbox-ble.yaml` na ESP32, ustaw adres MAC Wallboxa i swój userId w sekretach, a urządzenie pojawi się w Home Assistant. Szczegóły protokołu i instrukcja podsłuchu aplikacji są w katalogu `docs/` (po polsku). Używasz na własną odpowiedzialność; projekt nie jest związany z producentem.
+Nieoficjalna konfiguracja ESPHome do **lokalnego sterowania ładowarką Green Wallbox przez Bluetooth (BLE)** z Home Assistanta, przy użyciu płytki ESP32. Pozwala odczytywać pomiary (napięcia, prądy, moc, energię, temperaturę, stan blokady), uruchamiać i zatrzymywać ładowanie, ustawiać prąd (6–32 A) oraz blokować i odblokowywać Wallbox bez chmury producenta. Komendy to JSON zapisywany do charakterystyki `1403` (`{"command":N,"userId":…,"uuid":"<uuid4>","data":{…}}`), a odpowiedzi przychodzą jako powiadomienia na `1404`. Znane komendy: 20 start, 21 stop, 22 odblokowanie, 23 blokada, 30 ustawienie prądu (`{"power_set":A}`). Instalacja: wgraj `esphome/green-wallbox-ble.yaml` na ESP32, ustaw adres MAC Wallboxa i swój userId w sekretach, a urządzenie pojawi się w Home Assistant. Szczegóły protokołu i instrukcja podsłuchu aplikacji są w katalogu `docs/` (po angielsku). Używasz na własną odpowiedzialność; projekt nie jest związany z producentem.
