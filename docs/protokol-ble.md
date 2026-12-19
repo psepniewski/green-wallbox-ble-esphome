@@ -72,6 +72,8 @@ To learn the format of another command, capture the app's traffic. Instructions:
 
 ## Measurements (1402)
 
+**Use notifications, not reads.** The Wallbox pushes a fresh frame on `1402` roughly every second (also when idle). A periodic READ of `1402` returned a stale, frozen frame in our tests (December 2026): `wa`/`wb`/`wc` = 0, `ca`/`cb`/`cc` = 0, an old voltage and the `ed` value from before the session started. Subscribe to notifications only (ESPHome: `notify: true`, `update_interval: never`).
+
 Example (shortened):
 
 ```json
@@ -88,11 +90,11 @@ Example (shortened):
 | `ccs` | configured charging current, A |
 | `va`/`vb`/`vc` | phase voltage L1–L3, V |
 | `ca`/`cb`/`cc` | phase current, A |
-| `wa`/`wb`/`wc` | phase power (assumed W; to be confirmed while charging) |
+| `wa`/`wb`/`wc` | phase power, W (confirmed while charging: about 2.5 kW per phase at 11 A) |
 | `ts_s` | temperature (matches the app), °C |
 | `ts_e`, `tb` | other temperatures (external sensor?, board) |
 | `cpv` | CP (control pilot) line voltage, about 2.8 V with no car |
 | `status.extended` | status bit mask. **Bit `0x10000` = Wallbox locked** (e.g. 61800448 locked, 61734912 unlocked) |
 | `ds`, `cr`, `ct`, `wt`, `scp`, `icip`, `status.short` | internal states – meaning unknown |
 
-**Known issue:** when polled every 10 s, some fields (`ccs`, `ds`, `status.extended`) can briefly show a different value, e.g. 13 instead of 16 A, and then return. The cause is not yet known. Control is not affected, but do not base automations on a single reading.
+**Resolved in 1.1:** version 1.0 polled `1402` every 10 s, and some fields (`ccs`, `ds`, `status.extended`) briefly showed a different value, e.g. 13 instead of 16 A, before returning. These were most likely the stale frames returned by the READ (see the top of this section): the 13 A matched a limit set earlier in the app. With notifications only, we have not seen it since.
