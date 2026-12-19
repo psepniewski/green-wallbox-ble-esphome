@@ -5,6 +5,7 @@
 #   wifi_ssid, wifi_password, wallbox_user_id
 # oraz poniżej adres MAC Bluetooth swojego Wallboxa (wallbox_mac).
 # Instrukcja: README.md i docs/protokol-ble.md
+# Wersja: 1.1.0 (2026-12-19) – zmiany: CHANGELOG.md
 
 substitutions:
   name: green-wallbox-ble
@@ -152,7 +153,9 @@ globals:
       }
 
 sensor:
-  # Pomiary – charakterystyka 1402 (JSON), odczyt co 10 s
+  # Pomiary – charakterystyka 1402 (JSON), powiadomienia (notify) mniej więcej co 1 s.
+  # v1.1: bez cyklicznego odczytu (update_interval: never). Odczyt (READ) 1402 zwracał
+  # zamrożoną ramkę (0 W, 0 A, stare napięcie i energia sesji) – patrz README, „Lessons learned”.
   - platform: ble_client
     type: characteristic
     ble_client_id: wallbox_ble
@@ -160,7 +163,8 @@ sensor:
     internal: true
     service_uuid: "B0EB49A6-1400-11ED-861D-0242AC120002"
     characteristic_uuid: "1402"
-    update_interval: 10s
+    notify: true
+    update_interval: never
     lambda: |-
       std::string s(x.begin(), x.end());
       auto num = [&](const char *key, float &out) -> bool {
