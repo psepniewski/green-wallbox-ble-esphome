@@ -3,14 +3,16 @@
 Read measurements from and control a **Green Wallbox** EV charger without the vendor cloud. A cheap ESP32 board running ESPHome talks to the Wallbox over Bluetooth Low Energy (BLE) and exposes everything to Home Assistant.
 
 **What works:**
-- measurements every 10 s: phase voltages, currents and power, total and session energy, current limit, temperature, lock state;
+- live measurements (about every second, pushed by the Wallbox): phase voltages, currents and power, total and session energy, current limit, temperature, lock state;
 - **start and stop charging**, **set the charging current** (6–32 A), **lock and unlock** the Wallbox;
 - every command is acknowledged by the Wallbox (sensor "Odpowiedz" = *reply*);
 - a Home Assistant script that tries Bluetooth first and falls back to the cloud if BLE is unavailable.
 
 > ⚠️ **Unofficial community project.** Not affiliated with or endorsed by the manufacturer of Green Wallbox. The protocol was worked out by observing one device, and the manufacturer may change it with any firmware update. Use at your own risk. An EV charger is a high-power device: do not open its enclosure and do not send commands you do not understand.
 
-Tested on: Green Wallbox 2 Pro Max 22 kW, firmware 1.83.0 / 1.90.0 (Dec 2026), ESPHome 2026.11, Home Assistant 2026.12.
+Tested on: Green Wallbox 2 Pro Max 22 kW, firmware 1.83.0 / 1.90.0 (Dec 2026), ESPHome 2026.11–2026.12 (ESP-IDF 6.1), Home Assistant 2026.12.
+
+**Current version: 1.1.0** (2026-12-19) – see [CHANGELOG.md](CHANGELOG.md). If you installed 1.0, update your ESPHome YAML (one sensor block, see the changelog).
 
 ## How it works
 
@@ -92,12 +94,14 @@ actions:
 - **Lock (command 23)** always replies with code 11 ("timeout"), but it does lock. Use the "Zablokowany" (*locked*) sensor to confirm.
 - **Start without a car plugged in** is rejected with code 3. This is expected.
 - **Wi-Fi.** If the board "freezes" or keeps dropping out of Home Assistant, check whether it connects through a **Wi-Fi range extender** with the same network name. Through such an extender (TP-Link TL-WA850RE) our ESPHome API connection kept resetting ("Connection reset by peer"). Pinning the ESP32 to the main access point (`bssid:` in the `wifi` section) fixed it. You can read the BSSID from the "WiFi BSSID" sensor or from the extender's admin page ("host network"). `reboot_timeout` restarts the board if it loses connectivity.
+- **Do not poll `1402`, use notifications.** Reading characteristic `1402` periodically (`update_interval: 10s` in version 1.0) returned a **stale, frozen frame**: 0 W, 0 A, an old voltage and the session energy from before charging started. With notifications enabled at the same time, the sensors dropped to zero for a moment every 10 s while the car kept charging normally. Version 1.1 subscribes to notifications only (`notify: true`, `update_interval: never`). The Wallbox sends them about every second, also when it is idle.
 - **Logging.** Do not log full `1402` frames every second at INFO/DEBUG level – it puts a heavy load on the ESP32.
 
 ## Repository layout
 
 ```
 esphome/green-wallbox-ble.yaml             ESP32 configuration
+CHANGELOG.md                               version history
 homeassistant/script_wallbox_komenda.yaml  HA script: Bluetooth first, cloud as fallback
 docs/protokol-ble.md                       protocol notes: characteristics, commands, fields
 docs/podsluch-iphone.md                    how to capture more app commands from an iPhone
@@ -116,4 +120,4 @@ MIT – see [LICENSE](LICENSE). Trademarks belong to their respective owners.
 
 ### Streszczenie po polsku
 
-Nieoficjalna konfiguracja ESPHome do **lokalnego sterowania ładowarką Green Wallbox przez Bluetooth (BLE)** z Home Assistanta, przy użyciu płytki ESP32. Pozwala odczytywać pomiary (napięcia, prądy, moc, energię, temperaturę, stan blokady), uruchamiać i zatrzymywać ładowanie, ustawiać prąd (6–32 A) oraz blokować i odblokowywać Wallbox bez chmury producenta. Komendy to JSON zapisywany do charakterystyki `1403` (`{"command":N,"userId":…,"uuid":"<uuid4>","data":{…}}`), a odpowiedzi przychodzą jako powiadomienia na `1404`. Znane komendy: 20 start, 21 stop, 22 odblokowanie, 23 blokada, 30 ustawienie prądu (`{"power_set":A}`). Instalacja: wgraj `esphome/green-wallbox-ble.yaml` na ESP32, ustaw adres MAC Wallboxa i swój userId w sekretach, a urządzenie pojawi się w Home Assistant. Szczegóły protokołu i instrukcja podsłuchu aplikacji są w katalogu `docs/` (po angielsku). Używasz na własną odpowiedzialność; projekt nie jest związany z producentem.
+Nieoficjalna konfiguracja ESPHome do **lokalnego sterowania ładowarką Green Wallbox przez Bluetooth (BLE)** z Home Assistanta, przy użyciu płytki ESP32. Pozwala odczytywać pomiary na bieżąco, mniej więcej co sekundę (napięcia, prądy, moc, energię, temperaturę, stan blokady), uruchamiać i zatrzymywać ładowanie, ustawiać prąd (6–32 A) oraz blokować i odblokowywać Wallbox bez chmury producenta. Komendy to JSON zapisywany do charakterystyki `1403` (`{"command":N,"userId":…,"uuid":"<uuid4>","data":{…}}`), a odpowiedzi przychodzą jako powiadomienia na `1404`. Znane komendy: 20 start, 21 stop, 22 odblokowanie, 23 blokada, 30 ustawienie prądu (`{"power_set":A}`). Instalacja: wgraj `esphome/green-wallbox-ble.yaml` na ESP32, ustaw adres MAC Wallboxa i swój userId w sekretach, a urządzenie pojawi się w Home Assistant. Szczegóły protokołu i instrukcja podsłuchu aplikacji są w katalogu `docs/` (po angielsku). Aktualna wersja: 1.1.0 (19.12.2026) – pomiary tylko z powiadomień `1402`, bez cyklicznego odczytu, który zwracał zamrożoną ramkę z zerami (szczegóły w CHANGELOG.md). Używasz na własną odpowiedzialność; projekt nie jest związany z producentem.
